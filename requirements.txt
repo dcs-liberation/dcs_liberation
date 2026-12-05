@@ -14,7 +14,7 @@ distlib==0.4.4
 exceptiongroup==1.2.0
 Faker==20.1.0
 fastapi==0.142.4
-filelock==4.2.9
+filelock==4.3.0
 future==0.18.3
 h11==0.16.0
 httptools==0.6.1
