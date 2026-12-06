@@ -346,7 +346,7 @@ class FactionSelection(QtWidgets.QWizardPage):
         self.blueFactionSelect.activated.connect(self.updateUnitRecap)
         self.redFactionSelect.activated.connect(self.updateUnitRecap)
 
-    def setDefaultFactions(self, campaign: Campaign):
+    def setDefaultFactions(self, campaign: Campaign, inverted: bool = False):
         """Set default faction for selected campaign"""
 
         self.blueFactionSelect.clear()
@@ -359,14 +359,24 @@ class FactionSelection(QtWidgets.QWizardPage):
             self.blueFactionSelect.addItem(name)
             self.redFactionSelect.addItem(name)
 
-        self.blueFactionSelect.setCurrentText(campaign.recommended_player_faction.name)
-        self.redFactionSelect.setCurrentText(campaign.recommended_enemy_faction.name)
+        player_faction, enemy_faction = campaign.recommended_factions(inverted)
+        self.blueFactionSelect.setCurrentText(player_faction.name)
+        self.redFactionSelect.setCurrentText(enemy_faction.name)
 
+        self.updateUnitRecap()
+
+    def swapFactions(self):
+        """Swap the selected player and enemy factions after map inversion."""
+        player_faction = self.blueFactionSelect.currentText()
+        self.blueFactionSelect.setCurrentText(self.redFactionSelect.currentText())
+        self.redFactionSelect.setCurrentText(player_faction)
         self.updateUnitRecap()
 
     def cleanupPage(self):
         """When clicking Back button, reset factions to campaign defaults"""
-        self.setDefaultFactions(self.field("selectedCampaign"))
+        self.setDefaultFactions(
+            self.field("selectedCampaign"), self.field("invertMap")
+        )
 
     def updateUnitRecap(self):
         red_faction = self.factions.get_by_name(self.redFactionSelect.currentText())
@@ -484,6 +494,12 @@ class TheaterConfiguration(QtWidgets.QWizardPage):
 
         timePeriodPreset.stateChanged.connect(onTimePeriodCheckboxChanged)
 
+        def on_inversion_toggled(_checked: bool) -> None:
+            if self.campaignList.selected_campaign is not None:
+                self.faction_selection.swapFactions()
+
+        invertMap.toggled.connect(on_inversion_toggled)
+
         # Bind selection method for campaign selection
         def on_campaign_selected():
             template = jinja_env.get_template("campaigntemplate_EN.j2")
@@ -498,7 +514,9 @@ class TheaterConfiguration(QtWidgets.QWizardPage):
                 return
 
             self.campaignMapDescription.setText(template.render({"campaign": campaign}))
-            self.faction_selection.setDefaultFactions(campaign)
+            self.faction_selection.setDefaultFactions(
+                campaign, self.field("invertMap")
+            )
             self.performanceText.setText(
                 template_perf.render({"performance": campaign.performance})
             )

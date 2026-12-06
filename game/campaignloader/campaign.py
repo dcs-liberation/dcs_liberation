@@ -177,6 +177,14 @@ class Campaign:
             return False
         return True
 
+    def recommended_factions(
+        self, inverted: bool
+    ) -> Tuple[FactionRecommendation, FactionRecommendation]:
+        """Return the player and enemy recommendations for the map orientation."""
+        if inverted:
+            return self.recommended_enemy_faction, self.recommended_player_faction
+        return self.recommended_player_faction, self.recommended_enemy_faction
+
     def register_campaign_specific_factions(self, factions: Factions) -> None:
         self.recommended_player_faction.register_campaign_specific_faction(factions)
         self.recommended_enemy_faction.register_campaign_specific_faction(factions)
