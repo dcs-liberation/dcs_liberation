@@ -16,6 +16,7 @@ Saves from 15.x are not compatible with 16.0.0.
 ## Fixes
 
 * **[Campaign]** Crash when selecting "No night missions".
+* **[UI]** Inverting a campaign now swaps the selected player and enemy factions, and campaign recommendations are swapped when the map is already inverted.
 
 # 15.0.0
 
