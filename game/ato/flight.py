@@ -108,6 +108,8 @@ class Flight(SidcDescribable):
         self.__dict__.update(state)
         if "pre_mission_aar" not in state:
             self.pre_mission_aar = False
+        if "combat_delay" not in state:
+            self.combat_delay = timedelta()
 
     def degrade_to_custom_flight_plan(self) -> None:
         from .flightplans.custom import Builder as CustomBuilder

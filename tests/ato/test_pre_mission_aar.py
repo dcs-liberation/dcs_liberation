@@ -939,6 +939,7 @@ def test_old_flight_save_defaults_pre_mission_aar_flag() -> None:
     flight.__setstate__({})
 
     assert flight.pre_mission_aar is False
+    assert flight.combat_delay == timedelta()
 
 
 def test_old_formation_attack_layout_save_defaults_pre_mission_aar_fields() -> None:
