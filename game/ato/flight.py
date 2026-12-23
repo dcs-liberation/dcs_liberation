@@ -58,6 +58,10 @@ class Flight(SidcDescribable):
         self.coalition = squadron.coalition
         self.squadron = squadron
         self.flight_type = flight_type
+        # Validate the task before reserving aircraft or pilots.
+        from .flightplans.flightplanbuildertypes import FlightPlanBuilderTypes
+
+        builder_type = FlightPlanBuilderTypes.for_flight(self)
         if flight_type != FlightType.IDLE:
             self.squadron.claim_inventory(count)
         if roster is None:
@@ -92,13 +96,16 @@ class Flight(SidcDescribable):
         # Will be replaced with a more appropriate FlightPlan later, but start with a
         # cheaply constructed one since adding more flights to the package may affect
         # the optimal layout.
-        from .flightplans.flightplanbuildertypes import FlightPlanBuilderTypes
-
-        self._flight_plan_builder = FlightPlanBuilderTypes.for_flight(self)(self)
+        self._flight_plan_builder = builder_type(self)
 
     @property
     def flight_plan(self) -> FlightPlan[Any]:
         return self._flight_plan_builder.get_or_build()
+
+    @property
+    def cached_flight_plan(self) -> FlightPlan[Any] | None:
+        """The already generated plan, without triggering waypoint planning."""
+        return self._flight_plan_builder.cached_plan
 
     def degrade_to_custom_flight_plan(self) -> None:
         from .flightplans.custom import Builder as CustomBuilder
@@ -175,13 +182,18 @@ class Flight(SidcDescribable):
         yield from self.roster.members
 
     def set_flight_type(self, var: FlightType) -> None:
+        previous_type = self.flight_type
         self.flight_type = var
 
         # Update _flight_plan_builder so that the builder class remains relevant
         # to the flight type
         from .flightplans.flightplanbuildertypes import FlightPlanBuilderTypes
 
-        self._flight_plan_builder = FlightPlanBuilderTypes.for_flight(self)(self)
+        try:
+            self._flight_plan_builder = FlightPlanBuilderTypes.for_flight(self)(self)
+        except Exception:
+            self.flight_type = previous_type
+            raise
 
     def return_pilots_and_aircraft(self) -> None:
         self.roster.clear()

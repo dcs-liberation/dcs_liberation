@@ -61,6 +61,7 @@ class AirliftUnits:
 class UnitMap:
     def __init__(self) -> None:
         self.aircraft: Dict[str, FlyingUnit] = {}
+        self.aircraft_late_activated: set[str] = set()
         self.airfields: Dict[str, Airfield] = {}
         self.front_line_units: Dict[str, FrontLineUnit] = {}
         self.theater_objects: Dict[str, TheaterUnitMapping] = {}
@@ -77,6 +78,8 @@ class UnitMap:
             if name in self.aircraft:
                 raise RuntimeError(f"Duplicate unit name: {name}")
             self.aircraft[name] = FlyingUnit(flight, pilot)
+            if group.late_activation:
+                self.aircraft_late_activated.add(name)
         if flight.cargo is not None:
             self.add_airlift_units(group, flight.cargo)
 

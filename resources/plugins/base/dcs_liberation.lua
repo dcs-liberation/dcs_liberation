@@ -15,7 +15,9 @@ destroyed_objects_positions = {} -- will be added via S_EVENT_DEAD event
 killed_ground_units = {} -- keep track of static ground object deaths
 unit_hit_point_updates = {} -- stores updates to unit hit points, triggered by S_EVENT_HIT
 local aircraft_base_events = {} -- aircraft departures and landings for carrier losses
-local unit_loss_times = {} -- first destruction time for each unit
+local unit_loss_times = {} -- first destruction time for each ship
+local known_ships = {}
+local last_aircraft_base_event = {}
 mission_ended = false
 
 local function ends_with(str, ending)
@@ -171,10 +173,25 @@ function update_hit_points(event)
 end 
 
 activeWeapons = {}
+local snapshotAirborne
 local function recordLossTime(unit, time)
     local ok, name = pcall(unit.getName, unit)
-    if ok and name and (not unit_loss_times[name] or time < unit_loss_times[name]) then
+    if not ok or not name then return end
+    if not known_ships[name] then
+        local desc_ok, desc = pcall(unit.getDesc, unit)
+        if not desc_ok or not desc or desc.category ~= Unit.Category.SHIP then return end
+        known_ships[name] = true
+    end
+    if not unit_loss_times[name] or time < unit_loss_times[name] then
+        local first_loss = unit_loss_times[name] == nil
         unit_loss_times[name] = time
+        -- Observe aircraft still in the air at the destruction of a known deck,
+        -- even when a takeoff event was missed. Do not poll on every ground loss.
+        if first_loss and dcsLiberation and dcsLiberation.Carriers then
+            for _, carrier in pairs(dcsLiberation.Carriers) do
+                if carrier.unit_name == name then snapshotAirborne(time); break end
+            end
+        end
     end
 end
 
@@ -190,14 +207,42 @@ local function recordAircraftBaseEvent(unit, kind, place, time)
         local place_ok, result = pcall(place.getName, place)
         if place_ok then place_name = result end
     end
-    aircraft_base_events[#aircraft_base_events + 1] = {
-        name = name, kind = kind, place = place_name, time = time
-    }
+    local previous = last_aircraft_base_event[name]
+    -- RUNWAY_TOUCH/LAND and RUNWAY_TAKEOFF/TAKEOFF may describe the same transition.
+    if previous and previous.kind == kind and
+        (previous.place == place_name or place_name == nil) then return end
+    local observation = {name = name, kind = kind, place = place_name, time = time}
+    aircraft_base_events[#aircraft_base_events + 1] = observation
+    last_aircraft_base_event[name] = observation
 end
 
-local function recordAirborne(unit, time)
-    local ok, airborne = pcall(unit.inAir, unit)
-    if ok and airborne then recordAircraftBaseEvent(unit, "airborne", nil, time) end
+local function recordInitialState(unit, time)
+    local active_ok, active = pcall(unit.isActive, unit)
+    if active_ok and not active then return end
+    local desc_ok, desc = pcall(unit.getDesc, unit)
+    if not desc_ok or not desc then return end
+    if desc.category == Unit.Category.SHIP then
+        local ok, name = pcall(unit.getName, unit)
+        if ok and name then known_ships[name] = true end
+    elseif desc.category == Unit.Category.AIRPLANE or desc.category == Unit.Category.HELICOPTER then
+        local ok, airborne = pcall(unit.inAir, unit)
+        if ok then
+            recordAircraftBaseEvent(unit, airborne and "airborne" or "grounded", nil, time)
+        end
+    end
+end
+
+snapshotAirborne = function(time)
+    for _, side in ipairs({coalition.side.BLUE, coalition.side.RED}) do
+        for _, category in ipairs({Group.Category.AIRPLANE, Group.Category.HELICOPTER}) do
+            for _, group in ipairs(coalition.getGroups(side, category) or {}) do
+                for _, unit in ipairs(group:getUnits() or {}) do
+                    local ok, airborne = pcall(unit.inAir, unit)
+                    if ok and airborne then recordAircraftBaseEvent(unit, "airborne", nil, time) end
+                end
+            end
+        end
+    end
 end
 
 local function onEvent(event)
@@ -210,7 +255,7 @@ local function onEvent(event)
         recordAircraftBaseEvent(event.initiator, "landed", event.place, event.time)
     elseif event.id == world.event.S_EVENT_BIRTH and event.initiator then
         -- Includes air-start flights that never emit a takeoff event.
-        recordAirborne(event.initiator, event.time)
+        recordInitialState(event.initiator, event.time)
     end
 
     if (event.id == world.event.S_EVENT_CRASH or event.id == world.event.S_EVENT_UNIT_LOST or
@@ -269,12 +314,12 @@ end
 
 mist.addEventHandler(onEvent)
 
--- Air-start groups may already exist when the handler is installed.
+-- Active groups may already exist when the handler is installed.
 for _, side in ipairs({coalition.side.BLUE, coalition.side.RED}) do
-    for _, category in ipairs({Group.Category.AIRPLANE, Group.Category.HELICOPTER}) do
+    for _, category in ipairs({Group.Category.AIRPLANE, Group.Category.HELICOPTER, Group.Category.SHIP}) do
         for _, group in ipairs(coalition.getGroups(side, category) or {}) do
             for _, unit in ipairs(group:getUnits() or {}) do
-                recordAirborne(unit, timer.getTime())
+                recordInitialState(unit, timer.getTime())
             end
         end
     end

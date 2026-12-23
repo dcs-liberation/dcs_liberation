@@ -238,6 +238,10 @@ class Game:
         self.lua_plugin_manager = new_plugin_manager
 
         ObjectiveDistanceCache.set_theater(self.theater)
+        if not game_still_initializing:
+            from .sim.carrierloss import recover_legacy_carrier_squadrons
+
+            recover_legacy_carrier_squadrons(self, GameUpdateEvents())
         self.compute_unculled_zones(GameUpdateEvents())
         if not game_still_initializing:
             # We don't need to push events that happen during load. The UI will fully

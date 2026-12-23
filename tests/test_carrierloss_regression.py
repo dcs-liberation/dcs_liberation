@@ -6,7 +6,8 @@ from dcs.mapping import Point
 from dcs.ships import CVN_71, Stennis, LHA_Tarawa
 from dcs.terrain import Caucasus
 from dcs.unittype import ShipType
-from game.ato import FlightType
+from game.ato import Flight, FlightType
+from game.ato.starttype import StartType
 from game.ato.flightplans.flightplanbuildertypes import FlightPlanBuilderTypes
 from game.ato.flightplans.planningerror import PlanningError
 
@@ -71,3 +72,17 @@ def test_sunken_deck_cannot_host_aircraft(
     assert not Squadron.can_fulfill_flight(squadron, 1)
     with pytest.raises(ValueError):
         Squadron.claim_inventory(squadron, 1)
+
+
+def test_failed_recovery_tanker_plan_does_not_claim_inventory() -> None:
+    carrier = MagicMock(spec=Carrier)
+    carrier.is_friendly.return_value = True
+    carrier.runway_is_operational.return_value = False
+    squadron = MagicMock(spec=Squadron)
+    squadron.coalition = MagicMock()
+    squadron.player = True
+    package = MagicMock(target=carrier)
+    with pytest.raises(PlanningError):
+        Flight(package, "USA", squadron, 1, FlightType.REFUELING, StartType.COLD, None)
+    squadron.claim_inventory.assert_not_called()
+    squadron.claim_available_pilot.assert_not_called()

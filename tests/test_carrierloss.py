@@ -17,10 +17,20 @@ from game.squadrons.squadron import Squadron
 from game.unitmap import UnitMap
 from game.sim.carrierloss import (
     aircraft_away_at_loss,
+    aircraft_lost_on_decks,
+    account_for_deck_losses,
+    clear_sunken_divert,
+    has_sunken_divert,
+    recover_legacy_carrier_squadrons,
     evacuate_sunken_carrier,
     surviving_aircraft,
 )
-from game.theater import Airfield, Carrier, Lha
+from game.theater import Airfield, Carrier, Lha, OffMapSpawn
+from game.ato.flightplans.ferry import FerryLayout
+from game.ato.flightplans.custom import CustomLayout
+from game.ato.flightwaypoint import FlightWaypoint
+from game.ato.flightwaypointtype import FlightWaypointType
+from game.ato.flightstate import InFlight
 
 
 @pytest.mark.parametrize("naval_type,capacity", [(Carrier, 90), (Lha, 20)])
@@ -57,7 +67,6 @@ def test_flight_status_at_sinking() -> None:
         "air-start",
         "away",
         "diverted",
-        "unknown-landing",
         "touch-and-go",
     }
 
@@ -90,7 +99,8 @@ def test_survivors_exclude_existing_combat_losses(
         state_data=SimpleNamespace(
             aircraft_base_events=[
                 event(name, "airborne", 1) for name in ("away", "dead", "damage-loss")
-            ],
+            ]
+            + [event("parked", "grounded", 0)],
             unit_loss_times={"carrier": 2},
             killed_aircraft=["dead"],
         ),
@@ -137,7 +147,9 @@ def test_evacuate_cancels_flights_and_uses_nearest_compatible_airfield(
     squadron.pending_deliveries = 0
     squadron.relocate_to.side_effect = lambda cp: setattr(squadron, "location", cp)
     carrier.squadrons = [squadron]
-    flight = SimpleNamespace(departure=carrier, arrival=distant)
+    flight = SimpleNamespace(
+        departure=carrier, arrival=distant, divert=None, cached_flight_plan=None
+    )
     package = MagicMock()
     package.flights = [flight]
     package.remove_flight.side_effect = package.flights.remove
@@ -184,10 +196,10 @@ def test_legacy_state_and_empty_event_tables() -> None:
     assert state.unit_loss_times == {}
 
 
-@pytest.mark.parametrize("alternative", [None, Carrier, Airfield])
+@pytest.mark.parametrize("alternative", [None, Carrier, Airfield, OffMapSpawn])
 @pytest.mark.parametrize("known", [True, False])
 def test_evacuation_with_or_without_alternative_deck_or_telemetry(
-    alternative: type[Carrier] | type[Airfield] | None, known: bool
+    alternative: type[Carrier] | type[Airfield] | type[OffMapSpawn] | None, known: bool
 ) -> None:
     carrier = MagicMock(spec=Carrier, captured=True)
     carrier.runway_is_operational.return_value = False
@@ -298,13 +310,158 @@ def test_processor_evacuates_only_newly_sunk_deck(
     monkeypatch.setattr(
         "game.sim.missionresultsprocessor.evacuate_sunken_carrier", evacuation
     )
+    monkeypatch.setattr(
+        "game.sim.missionresultsprocessor.aircraft_lost_on_decks",
+        MagicMock(return_value={}),
+    )
     debriefing = MagicMock(spec=Debriefing)
     events = MagicMock()
     processor.commit(debriefing, events)
-    survivors.assert_called_once_with(carrier, debriefing)
+    survivors.assert_called_once_with(carrier, debriefing, set())
     evacuation.assert_called_once_with(game, carrier, {}, events)
     assert (
         calls.index("commit_air_losses")
         < calls.index("commit_ground_losses")
         < calls.index("evacuation")
     )
+
+
+def naval_mapping(carrier: Carrier) -> SimpleNamespace:
+    return SimpleNamespace(
+        theater_unit=SimpleNamespace(
+            ground_object=carrier.find_main_tgo(),
+            type=Stennis,
+            unit_type=SimpleNamespace(unit_class=UnitClass.AIRCRAFT_CARRIER),
+        )
+    )
+
+
+def test_multiple_carriers_visitors_and_partial_telemetry() -> None:
+    first, second = MagicMock(spec=Carrier), MagicMock(spec=Carrier)
+    home, shore = MagicMock(), MagicMock()
+    home.location = first
+    shore.location = MagicMock(spec=Airfield)
+    flight, visitor = MagicMock(squadron=home), MagicMock(squadron=shore)
+    units = {
+        name: SimpleNamespace(flight=flight, pilot=name)
+        for name in (
+            "cross-deck",
+            "stowed",
+            "missing",
+            "late",
+            "unlocated",
+            "escaped",
+            "explicit",
+        )
+    }
+    units["visitor"] = SimpleNamespace(flight=visitor, pilot="visitor")
+    histories = [
+        event("cross-deck", "airborne", 1),
+        event("cross-deck", "landed", 2, "B"),
+        event(
+            "cross-deck", "airborne", 5
+        ),  # impossible later event cannot undo the loss
+        event("visitor", "landed", 2, "B"),
+        event("stowed", "grounded", 0),
+        event("late", "airborne", 6),
+        event("unlocated", "airborne", 1),
+        event("unlocated", "landed", 2),
+        event("escaped", "landed", 1, "B"),
+        event("escaped", "airborne", 2),
+        event("explicit", "landed", 1, "B"),
+    ]
+    debrief = cast(
+        Debriefing,
+        SimpleNamespace(
+            state_data=SimpleNamespace(
+                aircraft_base_events=histories,
+                unit_loss_times={"A": 3, "B": 4},
+                killed_aircraft=["explicit"],
+            ),
+            unit_map=SimpleNamespace(
+                theater_objects={"A": naval_mapping(first), "B": naval_mapping(second)},
+                aircraft=units,
+                aircraft_late_activated={"late"},
+            ),
+            air_losses=SimpleNamespace(losses=[units["explicit"]]),
+        ),
+    )
+    lost = aircraft_lost_on_decks(debrief)
+    assert set(lost) == {"cross-deck", "visitor"}
+    assert surviving_aircraft(first, debrief, set(lost)) == Counter({home: 3})
+    # Missing ship timestamp must not be interpreted as evidence that the whole
+    # inventory sank. A known loss at the other ship remains independently valid.
+    assert debrief.state_data.unit_loss_times is not None
+    del debrief.state_data.unit_loss_times["A"]
+    assert surviving_aircraft(first, debrief) is None
+    assert set(aircraft_lost_on_decks(debrief)) == {"cross-deck", "visitor"}
+
+
+def test_visiting_aircraft_deducted_once_and_flight_cancelled() -> None:
+    squadron = MagicMock(owned_aircraft=7, untasked_aircraft=3, pending_deliveries=0)
+    flight = MagicMock(squadron=squadron, count=2)
+    unaffected = MagicMock(squadron=squadron, count=2)
+    package = MagicMock(flights=[flight, unaffected])
+    flight.package = package
+    package.remove_flight.side_effect = package.flights.remove
+    squadron.coalition.ato.packages = [package]
+    unit = MagicMock(flight=flight)
+    events = MagicMock()
+    account_for_deck_losses({"visitor": unit}, events)
+    assert squadron.owned_aircraft == 6
+    assert squadron.untasked_aircraft == 4
+    assert package.flights == [unaffected]
+    events.delete_flight.assert_called_once_with(flight)
+
+
+@pytest.mark.parametrize("custom", [False, True])
+@pytest.mark.parametrize("active_divert", [False, True])
+def test_divert_removal_preserves_other_waypoint_objects(
+    custom: bool, active_divert: bool
+) -> None:
+    carrier = MagicMock(spec=Carrier)
+    pt = Point(0, 0, Caucasus())
+    takeoff = FlightWaypoint("takeoff", FlightWaypointType.TAKEOFF, pt)
+    land = FlightWaypoint("land", FlightWaypointType.LANDING_POINT, pt)
+    divert = FlightWaypoint(
+        "divert", FlightWaypointType.DIVERT, pt, control_point=carrier
+    )
+    bullseye = FlightWaypoint("bullseye", FlightWaypointType.BULLSEYE, pt)
+    layout = (
+        CustomLayout(takeoff, [land, divert, bullseye])
+        if custom
+        else FerryLayout(takeoff, land, divert, bullseye, [])
+    )
+    plan = SimpleNamespace(layout=layout, waypoints=layout.waypoints)
+    state = MagicMock(spec=InFlight, waypoint_index=1 if active_divert else 0)
+    flight = MagicMock(
+        flight_plan=plan, cached_flight_plan=plan, state=state, divert=None
+    )
+    assert has_sunken_divert(flight, carrier)
+    assert clear_sunken_divert(flight, carrier) is not active_divert
+    if active_divert:
+        assert has_sunken_divert(flight, carrier)
+        assert divert in plan.layout.waypoints
+    else:
+        assert flight.divert is None
+        assert plan.layout.waypoints == [takeoff, land, bullseye]
+        assert plan.layout.waypoints[1] is land
+
+
+def test_recover_legacy_save_only_if_work_needed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    carrier = MagicMock(spec=Carrier)
+    carrier.runway_is_operational.return_value = False
+    carrier.squadrons = [MagicMock(owned_aircraft=4, pending_deliveries=0)]
+    empty = MagicMock(spec=Lha)
+    empty.runway_is_operational.return_value = False
+    empty.squadrons = [MagicMock(owned_aircraft=0, pending_deliveries=0)]
+    game = MagicMock(spec=Game)
+    game.coalitions = []
+    game.theater = SimpleNamespace(controlpoints=[carrier, empty])
+    recover = MagicMock()
+    monkeypatch.setattr("game.sim.carrierloss.evacuate_sunken_carrier", recover)
+    updates = MagicMock()
+    recover_legacy_carrier_squadrons(game, updates)
+    recover.assert_called_once_with(game, carrier, None, updates)
