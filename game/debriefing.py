@@ -213,6 +213,10 @@ class StateData:
     # {"name": "<damaged unit name>", "hit_points": <hit points as float>}
     unit_hit_point_updates: List[dict[str, Any]]
 
+    # None denotes mission results generated without carrier-loss tracking.
+    aircraft_base_events: List[dict[str, Any]] | None = None
+    unit_loss_times: dict[str, float] | None = None
+
     @classmethod
     def from_json(cls, data: Dict[str, Any], unit_map: UnitMap) -> StateData:
         def clean_unit_list(unit_list: List[Any]) -> List[str]:
@@ -254,6 +258,12 @@ class StateData:
             destroyed_statics=data["destroyed_objects_positions"],
             base_capture_events=data["base_capture_events"],
             unit_hit_point_updates=data["unit_hit_point_updates"],
+            aircraft_base_events=data.get("aircraft_base_events"),
+            unit_loss_times=(
+                (data.get("unit_loss_times") or {})
+                if "unit_loss_times" in data
+                else None
+            ),
         )
 
 

@@ -16,6 +16,7 @@ Saves from 15.x are not compatible with 16.0.0.
 ## Fixes
 
 * **[Campaign]** Crash when selecting "No night missions".
+* **[Campaign]** Account for aircraft losses and relocate surviving squadrons when a carrier or LHA sinks, preventing invalid flights from destroyed flight decks.
 
 # 15.0.0
 

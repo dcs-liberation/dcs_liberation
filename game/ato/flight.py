@@ -64,7 +64,7 @@ class Flight(SidcDescribable):
             self.roster = FlightMembers(self, initial_size=count)
         else:
             self.roster = FlightMembers.from_roster(self, roster)
-        self.divert = divert
+        self.divert: Optional[ControlPoint] = divert
         self.start_type = start_type
         self.custom_name = custom_name
         self.use_same_loadout_for_all_members = True

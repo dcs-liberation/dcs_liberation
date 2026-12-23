@@ -95,6 +95,10 @@ class FlightGroupSpawner:
     def generate_flight_at_departure(self) -> FlyingGroup[Any]:
         name = namegen.next_aircraft_name(self.country, self.flight)
         cp = self.flight.departure
+        if isinstance(cp, NavalControlPoint) and not cp.runway_is_operational():
+            raise RuntimeError(
+                f"Cannot generate {self.flight}: {cp} flight deck is sunk"
+            )
         try:
             if self.start_type is StartType.IN_FLIGHT:
                 group = self._generate_over_departure(name, cp)
