@@ -82,11 +82,12 @@ class PydcsWaypointBuilder:
         waypoint.alt_type = self.waypoint.alt_type
         tot = self.flight.flight_plan.tot_for_waypoint(self.waypoint)
         if tot is not None:
-            # When setting TOT for DCS waypoint, account for any delays due to combat so the TOT is not
-            # impossible to reach.
             self.set_waypoint_tot(
                 waypoint, tot + self.flight.combat_delay, self.generated_waypoint_idx
             )
+        self.waypoint.departure_time = self.flight.flight_plan.depart_time_for_waypoint(
+            self.waypoint
+        )
         self.add_tasks(waypoint)
         return waypoint
 
