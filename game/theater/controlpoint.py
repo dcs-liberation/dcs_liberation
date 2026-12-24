@@ -28,18 +28,13 @@ from uuid import UUID
 
 from dcs.mapping import Point
 from dcs.ships import (
-    Ara_vdm,
     CVN_71,
     CVN_72,
     CVN_73,
     CVN_75,
     CV_1143_5,
-    Forrestal,
-    Hms_invincible,
     KUZNECOW,
-    LHA_Tarawa,
     Stennis,
-    Type_071,
 )
 from dcs.terrain.terrain import Airport, ParkingSlot
 from dcs.unitgroup import ShipGroup, StaticGroup
@@ -95,16 +90,8 @@ AMMO_DEPOT_FRONTLINE_UNIT_CONTRIBUTION: int = 12
 
 def is_naval_flight_deck(unit: TheaterUnit) -> bool:
     """Whether a naval unit provides a flight deck, including modded carriers."""
-    if unit.type in (
-        Ara_vdm,
-        Forrestal,
-        Hms_invincible,
-        KUZNECOW,
-        LHA_Tarawa,
-        Stennis,
-        Type_071,
-    ):
-        return True
+    if not issubclass(unit.type, ShipType):
+        return False
     unit_type = unit.unit_type
     return unit_type is not None and unit_type.unit_class in (
         UnitClass.AIRCRAFT_CARRIER,
@@ -687,17 +674,13 @@ class ControlPoint(MissionTarget, SidcDescribable, ABC):
         ]:
             for g in self.ground_objects:
                 for group in g.groups:
-                    u = group.units[0]
-                    carrier_type = u.type
-                    if (
-                        u.unit_type
-                        and u.unit_type.unit_class
-                        in [
-                            UnitClass.AIRCRAFT_CARRIER,
-                            UnitClass.HELICOPTER_CARRIER,
-                        ]
-                        and issubclass(carrier_type, ShipType)
-                    ):
+                    # Retain the historical type for the base UI, even if sunk.
+                    for unit in group.units:
+                        if not is_naval_flight_deck(unit):
+                            continue
+                        carrier_type = unit.type
+                        if not issubclass(carrier_type, ShipType):
+                            continue
                         if (
                             self.coalition.game.settings.supercarrier
                             or always_supercarrier

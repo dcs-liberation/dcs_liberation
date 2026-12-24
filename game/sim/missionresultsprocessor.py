@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from typing import TYPE_CHECKING
 
 from game.debriefing import Debriefing
 from game.ground_forces.combat_stance import CombatStance
 from game.theater import ControlPoint, NavalControlPoint
 from .carrierloss import (
-    account_for_deck_losses,
-    aircraft_lost_on_decks,
     evacuate_sunken_carrier,
     surviving_aircraft,
 )
@@ -18,6 +17,7 @@ from ..ato.flightstate.atdeparture import AtDeparture
 
 if TYPE_CHECKING:
     from ..game import Game
+    from ..squadrons.squadron import Squadron
 
 
 MINOR_DEFEAT_INFLUENCE = 0.1
@@ -36,6 +36,10 @@ class MissionResultsProcessor:
             for cp in self.game.theater.controlpoints
             if isinstance(cp, NavalControlPoint) and cp.runway_is_operational()
         ]
+        # Snapshot survivor estimates before applying losses or changing flights.
+        survivors: Counter[Squadron] = (
+            surviving_aircraft(debriefing) if operational_carriers else Counter()
+        )
         self.commit_air_losses(debriefing)
         self.commit_pilot_experience()
         self.commit_front_line_losses(debriefing)
@@ -47,16 +51,9 @@ class MissionResultsProcessor:
         self.commit_captures(debriefing, events)
         self.commit_front_line_battle_impact(debriefing, events)
         self.commit_unit_damage(debriefing)
-        deck_losses = aircraft_lost_on_decks(debriefing)
-        # Snapshot survival counts before any squadron is relocated.
-        evacuations = [
-            (carrier, surviving_aircraft(carrier, debriefing, set(deck_losses)))
-            for carrier in operational_carriers
-            if not carrier.runway_is_operational()
-        ]
-        account_for_deck_losses(deck_losses, events)
-        for carrier, survivors in evacuations:
-            evacuate_sunken_carrier(self.game, carrier, survivors, events)
+        for carrier in operational_carriers:
+            if not carrier.runway_is_operational():
+                evacuate_sunken_carrier(self.game, carrier, survivors, events)
         self.record_carcasses(debriefing)
 
     def commit_air_losses(self, debriefing: Debriefing) -> None:

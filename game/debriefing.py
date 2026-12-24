@@ -3,7 +3,7 @@ from abc import ABC
 import itertools
 import logging
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import (
     Any,
     Dict,
@@ -213,10 +213,6 @@ class StateData:
     # {"name": "<damaged unit name>", "hit_points": <hit points as float>}
     unit_hit_point_updates: List[dict[str, Any]]
 
-    # None denotes mission results generated without carrier-loss tracking.
-    aircraft_base_events: List[dict[str, Any]] | None = None
-    unit_loss_times: dict[str, float] | None = None
-
     @classmethod
     def from_json(cls, data: Dict[str, Any], unit_map: UnitMap) -> StateData:
         def clean_unit_list(unit_list: List[Any]) -> List[str]:
@@ -258,20 +254,23 @@ class StateData:
             destroyed_statics=data["destroyed_objects_positions"],
             base_capture_events=data["base_capture_events"],
             unit_hit_point_updates=data["unit_hit_point_updates"],
-            aircraft_base_events=data.get("aircraft_base_events"),
-            unit_loss_times=(
-                (data.get("unit_loss_times") or {})
-                if "unit_loss_times" in data
-                else None
-            ),
         )
 
 
 class Debriefing:
     def __init__(
-        self, state_data: Dict[str, Any], game: Game, unit_map: UnitMap
+        self,
+        state_data: Dict[str, Any],
+        game: Game,
+        unit_map: UnitMap,
+        *,
+        force_end: bool = False,
     ) -> None:
         self.state_data = StateData.from_json(state_data, unit_map)
+        # A manually submitted debrief may only contain the last recorded event.
+        self.mission_end_time_known = self.state_data.mission_ended
+        if force_end:
+            self.state_data = replace(self.state_data, mission_ended=True)
         self.game = game
         self.unit_map = unit_map
 
