@@ -93,9 +93,7 @@ class MissionSimulation:
 
         with state_path.open("r", encoding="utf-8") as state_file:
             data = json.load(state_file)
-        if force_end:
-            data["mission_ended"] = True
-        debriefing = Debriefing(data, self.game, self.unit_map)
+        debriefing = Debriefing(data, self.game, self.unit_map, force_end=force_end)
         debriefing.merge_simulation_results(self.aircraft_simulation.results)
         return debriefing
 

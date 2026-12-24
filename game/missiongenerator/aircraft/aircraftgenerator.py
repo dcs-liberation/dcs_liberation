@@ -7,6 +7,7 @@ from typing import Any, Dict, TYPE_CHECKING
 
 from dcs.country import Country
 from dcs.mission import Mission
+from dcs.point import PointAction
 from dcs.terrain.terrain import NoParkingSlotError
 from dcs.unitgroup import FlyingGroup, StaticGroup
 
@@ -113,7 +114,39 @@ class AircraftGenerator:
                     )
                     package_briefing_data.append(briefing_data)
                     self.unit_map.add_aircraft(group, flight)
+                    if flight.departure.is_fleet:
+                        self.unit_map.aircraft_takeoff_seconds[flight] = (
+                            self.estimate_naval_takeoff_seconds(
+                                flight, group, briefing_data
+                            )
+                        )
             self.briefing_data.append(package_briefing_data)
+
+    def estimate_naval_takeoff_seconds(
+        self, flight: Flight, group: FlyingGroup[Any], briefing_data: FlightData
+    ) -> float:
+        """Estimate takeoff relative to the generated DCS mission start.
+
+        Use the actual spawn waypoint and activation, including air-start
+        fallbacks and flights already airborne during fast forward.
+        """
+        activation = (
+            max(0.0, briefing_data.departure_delay.total_seconds())
+            if group.late_activation or group.uncontrolled
+            else 0.0
+        )
+        start = group.points[0].action
+        if start is PointAction.TurningPoint:
+            return activation
+
+        plan = flight.flight_plan
+        planned = (plan.takeoff_time() - self.time).total_seconds()
+        preparation = 0.0
+        if start is PointAction.FromParkingArea:
+            preparation += plan.estimate_startup().total_seconds()
+        if start in (PointAction.FromParkingArea, PointAction.FromParkingAreaHot):
+            preparation += plan.estimate_ground_ops().total_seconds()
+        return max(planned, activation + preparation)
 
     def spawn_unused_aircraft(
         self, player_country: Country, enemy_country: Country

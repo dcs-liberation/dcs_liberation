@@ -26,6 +26,10 @@ class IBuilder(ABC, Generic[FlightPlanT, LayoutT]):
         self.flight = flight
         self._flight_plan: FlightPlanT | None = None
 
+    @property
+    def cached_plan(self) -> FlightPlanT | None:
+        return self._flight_plan
+
     def get_or_build(self) -> FlightPlanT:
         if self._flight_plan is None:
             self.regenerate()

@@ -61,6 +61,9 @@ class AirliftUnits:
 class UnitMap:
     def __init__(self) -> None:
         self.aircraft: Dict[str, FlyingUnit] = {}
+        # Estimated takeoff offsets in seconds from the generated mission start.
+        # One entry per flight; no timing data is written to the save or DCS.
+        self.aircraft_takeoff_seconds: dict[Flight, float] = {}
         self.airfields: Dict[str, Airfield] = {}
         self.front_line_units: Dict[str, FrontLineUnit] = {}
         self.theater_objects: Dict[str, TheaterUnitMapping] = {}

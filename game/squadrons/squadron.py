@@ -290,6 +290,12 @@ class Squadron:
         return self.current_roster[index]
 
     def claim_inventory(self, count: int) -> None:
+        if (
+            count > 0
+            and self.location.is_fleet
+            and not self.location.runway_is_operational()
+        ):
+            raise ValueError(f"Cannot launch aircraft from sunk {self.location}.")
         if self.untasked_aircraft < count:
             raise ValueError(
                 f"Cannot remove {count} from {self.name}. Only have "
@@ -298,7 +304,11 @@ class Squadron:
         self.untasked_aircraft -= count
 
     def can_fulfill_flight(self, count: int) -> bool:
-        return self.can_provide_pilots(count) and self.untasked_aircraft >= count
+        return (
+            (not self.location.is_fleet or self.location.runway_is_operational())
+            and self.can_provide_pilots(count)
+            and self.untasked_aircraft >= count
+        )
 
     def refund_orders(self, count: Optional[int] = None) -> None:
         if count is None:
@@ -307,6 +317,10 @@ class Squadron:
         self.pending_deliveries -= count
 
     def deliver_orders(self) -> None:
+        if self.location.is_fleet and not self.location.runway_is_operational():
+            if self.pending_deliveries:
+                self.refund_orders()
+            return
         self.cancel_overflow_orders()
         self.owned_aircraft += self.pending_deliveries
         self.pending_deliveries = 0
@@ -337,6 +351,8 @@ class Squadron:
         return self.owned_aircraft + self.pending_deliveries
 
     def has_aircraft_capacity_for(self, n: int) -> bool:
+        if self.location.is_fleet and not self.location.runway_is_operational():
+            return False
         remaining = self.max_size - self.owned_aircraft - self.pending_deliveries
         return remaining >= n
 
@@ -362,6 +378,16 @@ class Squadron:
             raise RuntimeError(f"Not enough parking for {self} at {destination}.")
         if not destination.can_operate(self.aircraft):
             raise RuntimeError(f"{self} cannot operate at {destination}.")
+        if self.location.is_fleet and not self.location.runway_is_operational():
+            # An empty squadron can be reassigned to a new base without a ferry
+            # flight (e.g. if no alternative existed at the time its ship sank).
+            if self.owned_aircraft:
+                raise RuntimeError(
+                    f"Cannot launch a relocation from sunk {self.location}."
+                )
+            self.relocate_to(destination)
+            self.destination = None
+            return
         self.destination = destination
         self.replan_ferry_flights(now)
 

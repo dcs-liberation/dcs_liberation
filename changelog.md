@@ -16,6 +16,10 @@ Saves from 15.x are not compatible with 16.0.0.
 ## Fixes
 
 * **[Campaign]** Crash when selecting "No night missions".
+* **[Campaign]** Correct carrier and LHA losses: estimate airborne aircraft from the generated flight plan and mission-end time, account for reported losses, relocate surviving squadrons, and remove invalid flights and recovery tankers. Prevent new flights from launching or recovering at sunk decks. No live DCS Lua telemetry was added; aircraft whose launch was planned before mission end are treated as survivors.
+
+Verification: 42 carrier-loss tests passed; the complete Python suite passed with 171 tests and 2 skipped; Black passed. Mypy passed for changed files and tests; project-wide game checking has 4 unrelated FastAPI/WebSocket typing errors in `game/server/eventstream/routes.py` under the local dependency versions. The change was not validated in a live DCS mission.
+
 
 # 15.0.0
 

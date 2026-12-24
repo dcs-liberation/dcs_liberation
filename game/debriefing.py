@@ -3,7 +3,7 @@ from abc import ABC
 import itertools
 import logging
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import (
     Any,
     Dict,
@@ -259,9 +259,18 @@ class StateData:
 
 class Debriefing:
     def __init__(
-        self, state_data: Dict[str, Any], game: Game, unit_map: UnitMap
+        self,
+        state_data: Dict[str, Any],
+        game: Game,
+        unit_map: UnitMap,
+        *,
+        force_end: bool = False,
     ) -> None:
         self.state_data = StateData.from_json(state_data, unit_map)
+        # A manually submitted debrief may only contain the last recorded event.
+        self.mission_end_time_known = self.state_data.mission_ended
+        if force_end:
+            self.state_data = replace(self.state_data, mission_ended=True)
         self.game = game
         self.unit_map = unit_map
 

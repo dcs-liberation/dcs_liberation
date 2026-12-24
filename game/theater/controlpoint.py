@@ -28,18 +28,13 @@ from uuid import UUID
 
 from dcs.mapping import Point
 from dcs.ships import (
-    Ara_vdm,
     CVN_71,
     CVN_72,
     CVN_73,
     CVN_75,
     CV_1143_5,
-    Forrestal,
-    Hms_invincible,
     KUZNECOW,
-    LHA_Tarawa,
     Stennis,
-    Type_071,
 )
 from dcs.terrain.terrain import Airport, ParkingSlot
 from dcs.unitgroup import ShipGroup, StaticGroup
@@ -91,6 +86,17 @@ if TYPE_CHECKING:
 
 FREE_FRONTLINE_UNIT_SUPPLY: int = 15
 AMMO_DEPOT_FRONTLINE_UNIT_CONTRIBUTION: int = 12
+
+
+def is_naval_flight_deck(unit: TheaterUnit) -> bool:
+    """Whether a naval unit provides a flight deck, including modded carriers."""
+    if not issubclass(unit.type, ShipType):
+        return False
+    unit_type = unit.unit_type
+    return unit_type is not None and unit_type.unit_class in (
+        UnitClass.AIRCRAFT_CARRIER,
+        UnitClass.HELICOPTER_CARRIER,
+    )
 
 
 class ControlPointType(Enum):
@@ -649,10 +655,7 @@ class ControlPoint(MissionTarget, SidcDescribable, ABC):
             for g in self.ground_objects:
                 for group in g.groups:
                     for u in group.units:
-                        if u.unit_type and u.unit_type.unit_class in [
-                            UnitClass.AIRCRAFT_CARRIER,
-                            UnitClass.HELICOPTER_CARRIER,
-                        ]:
+                        if u.alive and is_naval_flight_deck(u):
                             return group.group_name
         return None
 
@@ -671,17 +674,13 @@ class ControlPoint(MissionTarget, SidcDescribable, ABC):
         ]:
             for g in self.ground_objects:
                 for group in g.groups:
-                    u = group.units[0]
-                    carrier_type = u.type
-                    if (
-                        u.unit_type
-                        and u.unit_type.unit_class
-                        in [
-                            UnitClass.AIRCRAFT_CARRIER,
-                            UnitClass.HELICOPTER_CARRIER,
-                        ]
-                        and issubclass(carrier_type, ShipType)
-                    ):
+                    # Retain the historical type for the base UI, even if sunk.
+                    for unit in group.units:
+                        if not is_naval_flight_deck(unit):
+                            continue
+                        carrier_type = unit.type
+                        if not issubclass(carrier_type, ShipType):
+                            continue
                         if (
                             self.coalition.game.settings.supercarrier
                             or always_supercarrier
@@ -1227,14 +1226,13 @@ class NavalControlPoint(ControlPoint, ABC):
         from game.ato import FlightType
 
         if self.is_friendly(for_player):
-            yield from [
-                FlightType.AEWC,
-                FlightType.REFUELING,
-                # TODO: FlightType.INTERCEPTION
-                # TODO: Buddy tanking for the A-4?
-                # TODO: Rescue chopper?
-                # TODO: Inter-ship logistics?
-            ]
+            yield FlightType.AEWC
+            if self.runway_is_operational():
+                yield FlightType.REFUELING
+            # TODO: FlightType.INTERCEPTION
+            # TODO: Buddy tanking for the A-4?
+            # TODO: Rescue chopper?
+            # TODO: Inter-ship logistics?
         else:
             yield FlightType.ANTISHIP
         yield from super().mission_types(for_player)
@@ -1256,19 +1254,17 @@ class NavalControlPoint(ControlPoint, ABC):
     def runway_is_operational(self) -> bool:
         # Necessary because it's possible for the carrier itself to have sunk
         # while its escorts are still alive.
-        for group in self.find_main_tgo().groups:
-            for u in group.units:
-                if u.alive and u.type in [
-                    Ara_vdm,
-                    Forrestal,
-                    Hms_invincible,
-                    KUZNECOW,
-                    LHA_Tarawa,
-                    Stennis,
-                    Type_071,
-                ]:
-                    return True
-        return False
+        for tgo in self.ground_objects:
+            if not isinstance(tgo, GenericCarrierGroundObject):
+                continue
+            return any(
+                u.alive and is_naval_flight_deck(u)
+                for group in tgo.groups
+                for u in group.units
+            )
+        # Default squadrons are assigned before the theater's naval TGOs are
+        # populated for a new campaign. An absent TGO later is not a flight deck.
+        return self._coalition is None or self.coalition.game.turn == 0
 
     def active_runway(
         self,
@@ -1308,7 +1304,11 @@ class NavalControlPoint(ControlPoint, ABC):
     def status(self) -> ControlPointStatus:
         if not self.runway_is_operational():
             return ControlPointStatus.Destroyed
-        if self.find_main_tgo().dead_units:
+        if any(
+            tgo.dead_units
+            for tgo in self.ground_objects
+            if isinstance(tgo, GenericCarrierGroundObject)
+        ):
             return ControlPointStatus.Damaged
         return ControlPointStatus.Functional
 
@@ -1345,11 +1345,11 @@ class Carrier(NavalControlPoint):
         return True
 
     def can_operate(self, aircraft: AircraftType) -> bool:
-        return aircraft.carrier_capable
+        return self.runway_is_operational() and aircraft.carrier_capable
 
     @property
     def total_aircraft_parking(self) -> int:
-        return 90
+        return 90 if self.runway_is_operational() else 0
 
     @property
     def category(self) -> str:
@@ -1376,11 +1376,11 @@ class Lha(NavalControlPoint):
         return True
 
     def can_operate(self, aircraft: AircraftType) -> bool:
-        return aircraft.lha_capable
+        return self.runway_is_operational() and aircraft.lha_capable
 
     @property
     def total_aircraft_parking(self) -> int:
-        return 20
+        return 20 if self.runway_is_operational() else 0
 
     @property
     def category(self) -> str:
